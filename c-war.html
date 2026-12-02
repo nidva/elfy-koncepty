@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Концепт C — Война четырёх зон</title>
+<style>
+body{margin:0;overflow:hidden;background:#000}
+#hud{left:10px;top:10px;min-width:280px}
+#mini{position:fixed;right:10px;top:10px;border:3px solid #222;border-radius:6px;z-index:6}
+#shop{left:50%;top:50%;transform:translate(-50%,-50%);display:none;font-size:16px;min-width:360px}
+#help{left:10px;bottom:10px;font-size:12px}
+#start{left:50%;top:50%;transform:translate(-50%,-50%);font-size:16px;max-width:600px;text-align:center}
+#start button{font-size:16px;margin:6px;padding:10px 16px;cursor:pointer;border-radius:6px;border:0}
+#end{left:50%;top:40%;transform:translate(-50%,-50%);font-size:28px;display:none;text-align:center;z-index:30}
+</style>
+<script src="https://unpkg.com/three@0.149.0/build/three.min.js"></script>
+<script src="common.js"></script>
+</head><body>
+<div id="hud" class="g-panel"></div>
+<canvas id="mini" width="220" height="220"></canvas>
+<div id="shop" class="g-panel"></div>
+<div id="end" class="g-panel"></div>
+<div id="help" class="g-panel">
+WASD — герой, мышь — куда смотреть, ЛКМ — удар, колесо — зум<br>
+<b>Армия:</b> 1 — «За мной!», 2 — «Оборонять базу», 3 или ПКМ — «В атаку туда!» (точка под мышью)<br>
+B — нанять бойца (25 з.) · E у своей базы — лекарь/протезы · H — перевязка · K/L — сохранить/загрузить
+</div>
+<div id="start" class="g-panel">
+<h2 style="margin-top:0">Концепт C — «Война четырёх зон»</h2>
+Карта поделена на 4 зоны: <span style="color:#7c7">лес эльфов</span> (северо-запад), <span style="color:#f77">горы и старый форт злого</span> (северо-восток),
+<span style="color:#79f">дворец императора</span> (юго-восток) и <span style="color:#ccc">нейтральные земли людей</span> (юго-запад) с деревнями.<br>
+Деревни дают доход тому, чьи бойцы их держат. Все воюют со всеми. Разрушь чужие базы — победа.<br><br>
+Выбери сторону:<br>
+<button onclick="startGame('elf')" style="background:#3a8a3a;color:#fff">1. Лесные эльфы</button>
+<button onclick="startGame('guard')" style="background:#3355aa;color:#fff">2. Стража дворца</button>
+<button onclick="startGame('evil')" style="background:#6a1414;color:#fff">3. Злой (сам себе командир)</button>
+</div>
+<script>
+G.init({ sky: 0x9ab0c0, fogNear: 90, fogFar: 260, ground: 0x6b7d4a, fov: 55, size: 1200 });
+const S = G.scene;
+G.factionColors = { elf: '#4f4', guard: '#58f', evil: '#f44' };
+// зоны
+G.patch(-120, -120, 240, 240, 0x3a6331);
+G.patch(120, -120, 240, 240, 0x6e6a66);
+G.patch(120, 120, 240, 240, 0x8a9a5a);
+G.patch(-120, 120, 240, 240, 0x8a8a5a);
+G.patch(0, 0, 480, 6, 0x9a8a6a, 0.02); G.patch(0, 0, 6, 480, 0x9a8a6a, 0.02);
+
+const FAC = {
+  elf: { name: 'Лесные эльфы', home: { x: -150, z: -150 }, color: 0x2f7a35, look: { ears: true, weapon: 'spear' }, hp: 40, dmg: 10, speed: 4.2,
+    hero: { color: 0x2a8f3a, look: { ears: true, scale: 1.25 } } },
+  guard: { name: 'Стража императора', home: { x: 150, z: 150 }, color: 0x3355aa, look: { helmet: 0x999999, weapon: 'spear' }, hp: 50, dmg: 11, speed: 3.5,
+    hero: { color: 0x2244aa, look: { helmet: 0xffd700, scale: 1.25 } } },
+  evil: { name: 'Злой из форта', home: { x: 150, z: -150 }, color: 0x4a1010, look: { hood: 0x2a0808, skin: 0x8a9a7a, weapon: 'axe' }, hp: 55, dmg: 13, speed: 3.5,
+    hero: { color: 0x1a0a0a, look: { hood: 0x050505, skin: 0x8a9a7a, crown: true, scale: 1.35 } } },
+};
+
+// лес эльфов
+const trees = [];
+while (trees.length < 3500) { const x = -10 - G.srnd() * 230, z = -10 - G.srnd() * 230; if (G.dist({ x, z }, FAC.elf.home) < 22 || Math.abs(x) < 8 || Math.abs(z) < 8) continue; trees.push({ x, z, s: 0.8 + G.srnd() * 0.4 }); }
+G.makeForest(trees, { lodR: 40 });
+// горы
+for (let i = 0; i < 30; i++) {
+  const x = 20 + G.srnd() * 220, z = -20 - G.srnd() * 220; if (G.dist({ x, z }, FAC.evil.home) < 35 || x < 30 || z > -30) continue;
+  const h = 12 + G.srnd() * 30; const m = new THREE.Mesh(new THREE.ConeGeometry(h * 0.7, h, 6), G.mat(0x77777a)); m.position.set(x, h / 2, z); S.add(m);
+  const sn = new THREE.Mesh(new THREE.ConeGeometry(h * 0.22, h * 0.3, 6), G.mat(0xf0f0f0)); sn.position.set(x, h * 0.86, z); S.add(sn);
+  G.circles.push({ x, z, r: h * 0.55 });
+}
+
+// базы
+function baseMesh(f) {
+  const g = new THREE.Group();
+  if (f === 'elf') {
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 3.5, 22, 8), G.mat(0x5a3b22)); t.position.y = 11; g.add(t);
+    const c = new THREE.Mesh(new THREE.SphereGeometry(10, 10, 8), G.mat(0x2d6a26)); c.position.y = 24; g.add(c);
+    const hall = G.box(10, 3, 10, 0x7a5230); hall.position.y = 8; g.add(hall);
+  } else if (f === 'guard') {
+    const k = G.box(12, 12, 12, 0xbab4a8); k.position.y = 6; g.add(k);
+    const r = new THREE.Mesh(new THREE.ConeGeometry(9, 6, 4), G.mat(0x7a2a2a)); r.position.y = 15; r.rotation.y = Math.PI / 4; g.add(r);
+    for (const [x, z] of [[-7, -7], [7, -7], [-7, 7], [7, 7]]) { const t = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.8, 14, 8), G.mat(0x8a847a)); t.position.set(x, 7, z); g.add(t); }
+  } else {
+    const k = G.box(12, 9, 12, 0x3a3434); k.position.y = 4.5; g.add(k);
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 3, 20, 6), G.mat(0x2a2424)); t.position.set(0, 10, 0); g.add(t);
+    const fire = new THREE.Mesh(new THREE.SphereGeometry(1.5, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff5500 })); fire.position.y = 21; g.add(fire);
+  }
+  return g;
+}
+for (const f in FAC) {
+  const F = FAC[f];
+  F.base = G.spawn(f, F.home.x, F.home.z, { building: true, mesh: baseMesh(f), hp: 900, radius: 7, keepCorpse: true });
+  F.gold = 60; F.atkT = G.rand(40, 60); F.buyT = 0;
+}
+// деревни людей
+const VILLAGES = [{ x: -150, z: 90 }, { x: -80, z: 170 }, { x: -60, z: 60 }, { x: 0, z: 0 }];
+for (const v of VILLAGES) {
+  for (let i = 0; i < 3; i++) { const b = G.box(5, 3.5, 4, 0xc8b89a); b.position.set(v.x + Math.cos(i * 2.1) * 9, 1.75, v.z + Math.sin(i * 2.1) * 9); S.add(b); G.circles.push({ x: b.position.x, z: b.position.z, r: 3 }); }
+  const pole = G.box(0.3, 8, 0.3, 0x333333); pole.position.set(v.x, 4, v.z); S.add(pole);
+  v.flag = G.box(2.5, 1.5, 0.1, 0xcccccc); v.flag.position.set(v.x + 1.3, 7.2, v.z); S.add(v.flag);
+  v.owner = null;
+}
+
+let PF = null, P = null, started = false, over = false, respawnT = 0;
+G.isHostile = (a, b) => a.faction !== b.faction;
+G.playerCanHit = o => o.faction !== P.faction;
+
+// ----- войска -----
+function unitGoal(a) {
+  const F = FAC[a.faction];
+  if (a.mode === 'follow' && P && P.alive) {
+    const i = a.slot || 0, r = 3 + Math.floor(i / 8) * 2, ang = (i % 8) / 8 * Math.PI * 2;
+    return { x: P.pos.x + Math.cos(ang) * r, z: P.pos.z + Math.sin(ang) * r };
+  }
+  if (a.mode === 'attack') {
+    if (a.tp.base && !a.tp.base.alive) a.mode = 'defend';
+    else return a.tp;
+  }
+  if (!a.wp || G.dist(a.pos, a.wp) < 2) a.wp = { x: F.home.x + G.rand(-16, 16), z: F.home.z + G.rand(-16, 16) };
+  return a.wp;
+}
+function hire(f) {
+  const F = FAC[f], n = G.actors.filter(a => a.alive && a.faction === f && !a.building && !a.isPlayer).length;
+  if (n >= 25 || !F.base.alive || F.gold < 25) return false;
+  F.gold -= 25;
+  const ang = Math.random() * 6.28;
+  const u = G.spawn(f, F.home.x + Math.cos(ang) * 10, F.home.z + Math.sin(ang) * 10,
+    { color: F.color, look: F.look, hp: F.hp, dmg: F.dmg, speed: F.speed, sight: 18, goal: unitGoal, mode: 'defend', slot: n });
+  return u;
+}
+const army = () => G.actors.filter(a => a.alive && a.faction === PF && !a.building && !a.isPlayer);
+function command(mode, point) {
+  const units = army(); if (!units.length) return G.msg('У тебя нет войск', '#f88');
+  let tp = null;
+  if (point) { tp = { x: point.x, z: point.z }; for (const f in FAC) if (f !== PF && G.dist(point, FAC[f].home) < 20) tp.base = FAC[f].base; }
+  units.forEach((u, i) => { u.mode = mode; u.slot = i; u.tp = tp; u.wp = null; });
+  G.msg({ follow: `«За мной!» — ${units.length} бойцов`, defend: '«Оборонять базу!»', attack: tp && tp.base ? '«В атаку на вражескую базу!»' : '«В атаку туда!»' }[mode], '#ffd76a');
+}
+function aiTick(dt) {
+  for (const f in FAC) {
+    const F = FAC[f]; if (!F.base.alive) continue;
+    const own = VILLAGES.filter(v => v.owner === f).length;
+    F.gold += dt * (1 + own * 1.2);
+    if (f === PF) continue;
+    F.buyT -= dt; if (F.buyT <= 0) { F.buyT = 2; hire(f); }
+    F.atkT -= dt;
+    if (F.atkT <= 0) {
+      F.atkT = G.rand(45, 70);
+      const units = G.actors.filter(a => a.alive && a.faction === f && !a.building && a.mode === 'defend');
+      if (units.length < 6) continue;
+      const enemies = Object.keys(FAC).filter(o => o !== f && FAC[o].base.alive);
+      if (!enemies.length) continue;
+      let tp;
+      if (Math.random() < 0.35) { const v = G.pick(VILLAGES.filter(v => v.owner !== f)) || VILLAGES[0]; tp = { x: v.x, z: v.z }; }
+      else { const t = enemies.includes(PF) && Math.random() < 0.55 ? PF : G.pick(enemies); tp = { x: FAC[t].home.x, z: FAC[t].home.z, base: FAC[t].base }; }
+      const send = units.slice(3);
+      send.forEach(u => { u.mode = 'attack'; u.tp = tp; });
+      const what = tp.base ? `на базу «${FAC[Object.keys(FAC).find(k => FAC[k].base === tp.base)].name}»` : 'захватывать деревню';
+      const msg = f === 'elf' && PF !== 'elf' ? `Партизаны эльфов (${send.length}) выступили ${what}!` : `${FAC[f].name}: ${send.length} бойцов идут ${what}`;
+      G.msg(msg, tp.base === FAC[PF].base ? '#f88' : '#ccc');
+    }
+  }
+}
+let vT = 0;
+function villageTick(dt) {
+  vT -= dt; if (vT > 0) return; vT = 1;
+  for (const v of VILLAGES) {
+    const cnt = {};
+    for (const a of G.actors) if (a.alive && !a.building && G.dist(a.pos, v) < 12) cnt[a.faction] = (cnt[a.faction] || 0) + 1;
+    const fs = Object.keys(cnt);
+    if (fs.length === 1 && v.owner !== fs[0]) {
+      v.owner = fs[0]; v.flag.material = G.mat(FAC[fs[0]].color);
+      if (fs[0] === PF) G.msg('Деревня захвачена! Доход растёт.', '#8f8');
+      else if (v.prev === PF) G.msg('Мы потеряли деревню!', '#f88');
+      v.prev = v.owner;
+    }
+  }
+}
+
+// ----- герой -----
+function startGame(f) {
+  PF = f; const F = FAC[f];
+  P = G.makePlayer(f, F.hero.color, F.hero.look, F.home.x + 12, F.home.z + 12, { hp: 160, maxHp: 160 });
+  P.radius = 0.55;
+  P.onDeath = () => { if (FAC[PF].base.alive) { respawnT = 8; G.msg('Твой герой пал! Воскрешение у базы через 8 с', '#f88'); } };
+  for (const k in FAC) for (let i = 0; i < 6; i++) { FAC[k].gold += 25; hire(k); }
+  G.$('start').style.display = 'none'; started = true;
+  G.msg(`Ты — ${F.name}. Собери армию и разрушь чужие базы!`, '#ffd76a');
+}
+document.addEventListener('keydown', e => { if (!started && /^Digit[123]$/.test(e.code)) startGame(['elf', 'guard', 'evil'][+e.code.slice(5) - 1]); });
+
+const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), mouseW = new THREE.Vector3();
+function mouseGround() {
+  ray.setFromCamera({ x: (G.mx / innerWidth) * 2 - 1, y: -(G.my / innerHeight) * 2 + 1 }, G.camera);
+  ray.ray.intersectPlane(plane, mouseW); return mouseW;
+}
+let zoom = 1;
+addEventListener('wheel', e => (zoom = G.clamp(zoom + Math.sign(e.deltaY) * 0.1, 0.4, 2.2)));
+
+let shopOpen = false, shopItems = null;
+const renderShop = () => (G.$('shop').innerHTML = G.shopHTML('Лекарь твоей базы', shopItems, P));
+const SAVE = 'concept_c_save';
+G.onKey = code => {
+  if (!started || over) { if (code === 'KeyR' && over) location.reload(); return; }
+  if (code === 'Digit1' && !shopOpen) command('follow');
+  if (code === 'Digit2' && !shopOpen) command('defend');
+  if (code === 'Digit3' && !shopOpen) command('attack', mouseGround().clone());
+  if (code === 'KeyB') { if (hire(PF)) G.msg('Нанят боец', '#8f8'); else G.msg('Нельзя: нужно 25 золота (или лимит 25 бойцов)', '#f88'); }
+  if (code === 'KeyH') G.useBandage(P);
+  if (code === 'KeyE') {
+    if (shopOpen) { shopOpen = G.uiOpen = false; G.$('shop').style.display = 'none'; }
+    else if (P.alive && G.dist(P.pos, FAC[PF].home) < 16) { P.gold = Math.floor(FAC[PF].gold); shopItems = G.medShop(P); shopOpen = G.uiOpen = true; renderShop(); G.$('shop').style.display = 'block'; }
+    else G.msg('Лекарь ждёт у твоей базы', '#ccc');
+  }
+  if (shopOpen && /^Digit[1-9]$/.test(code)) { P.gold = Math.floor(FAC[PF].gold); G.buy(P, shopItems, +code.slice(5) - 1); FAC[PF].gold -= Math.floor(FAC[PF].gold) - P.gold; renderShop(); }
+  if (code === 'KeyK') G.save(SAVE, { pf: PF, p: G.playerData(P), gold: FAC[PF].gold });
+  if (code === 'KeyL') { const d = G.load(SAVE); if (d && d.pf === PF) { G.applyPlayerData(P, d.p); FAC[PF].gold = d.gold; G.msg('Герой загружен (армии и базы — нет, это скелет)', '#8f8'); } else if (d) G.msg('Сохранение за другую сторону', '#f88'); }
+};
+G.onMouse = e => {
+  if (!started || over) return;
+  if (e.button === 0) G.playerAttack(P);
+  if (e.button === 2) command('attack', mouseGround().clone());
+};
+
+let hudT = 0;
+G.run(dt => {
+  if (!started) { G.camera.position.set(0, 330, 200); G.camera.lookAt(0, 0, 0); return; }
+  const K = G.keys;
+  P.moving = false;
+  if (P.alive && !G.uiOpen) {
+    let mx = 0, mz = 0;
+    if (K.KeyW) mz--; if (K.KeyS) mz++; if (K.KeyA) mx--; if (K.KeyD) mx++;
+    const l = Math.hypot(mx, mz), sp = G.playerSpeed(P) * (K.ShiftLeft && P.body.leg === 'ok' ? 1.5 : 1);
+    if (l) { P.pos.x += mx / l * sp * dt; P.pos.z += mz / l * sp * dt; P.moving = true; }
+    const m = mouseGround(); P.yaw = Math.atan2(m.x - P.pos.x, m.z - P.pos.z);
+    if (K.Space && P.onGround && G.playerCanJump(P)) { P.vy = 7.5; P.onGround = false; }
+    P.h.g.rotation.x = P.body.leg === 'lost' ? 1.3 : 0;
+  }
+  P.vy -= 22 * dt; P.pos.y += P.vy * dt; if (P.pos.y <= 0) { P.pos.y = 0; P.vy = 0; P.onGround = true; }
+  if (!P.alive && respawnT > 0) {
+    respawnT -= dt;
+    if (respawnT <= 0) { const H = FAC[PF].home; P.alive = true; P.fall = 0; P.h.g.rotation.x = 0; P.pos.set(H.x + 12, 0, H.z + 12); P.hp = P.maxHp; P.bleed = 0; G.applyBody(P); G.msg('Герой воскрес у базы', '#8f8'); }
+  }
+  if (shopOpen && G.dist(P.pos, FAC[PF].home) > 18) G.onKey('KeyE');
+  aiTick(dt); villageTick(dt);
+  if (!over) {
+    const enemiesAlive = Object.keys(FAC).filter(f => f !== PF && FAC[f].base.alive).length;
+    if (!FAC[PF].base.alive) { over = true; G.$('end').innerHTML = '<b style="color:#f66">ПОРАЖЕНИЕ</b><br>Твоя база разрушена<br><span style="font-size:16px">R — заново</span>'; G.$('end').style.display = 'block'; }
+    else if (!enemiesAlive) { over = true; G.$('end').innerHTML = '<b>ПОБЕДА!</b><br>Все четыре зоны твои<br><span style="font-size:16px">R — заново</span>'; G.$('end').style.display = 'block'; }
+  }
+}, dt => {
+  if (!started) return;
+  G.camera.position.set(P.pos.x, 34 * zoom, P.pos.z + 24 * zoom); G.camera.lookAt(P.pos.x, 0, P.pos.z);
+  G.updatePlayerStatus(P, dt);
+  hudT -= dt; if (hudT > 0) return; hudT = 0.2;
+  const F = FAC[PF], a = army();
+  const modes = { follow: 0, defend: 0, attack: 0 }; a.forEach(u => modes[u.mode]++);
+  const bases = Object.keys(FAC).map(f => `<span style="color:${G.factionColors[f]}">${FAC[f].name}: ${FAC[f].base.alive ? Math.ceil(FAC[f].base.hp) : 'РАЗРУШЕНА'}</span>`).join('<br>');
+  G.$('hud').innerHTML = `<b>${F.name}</b> — ты командир<br>Герой HP: ${P.alive ? Math.ceil(P.hp) : '—'} / ${P.maxHp} &nbsp; Бинты: ${P.bandages}<br>${G.bodyText(P)}<br>` +
+    `Золото: ${Math.floor(F.gold)} &nbsp; Деревень: ${VILLAGES.filter(v => v.owner === PF).length}/4<br>` +
+    `Армия: ${a.length} (за мной ${modes.follow}, оборона ${modes.defend}, атака ${modes.attack})<br><br>Базы:<br>${bases}`;
+  G.drawMinimap(G.$('mini'), 240, { x: 0, z: 0 }, (x, to, s) => {
+    const r = (cx, cz, c) => { const [a, b] = to(cx - 120, cz - 120); x.fillStyle = c; x.fillRect(a, b, 240 * s, 240 * s); };
+    r(-120, -120, '#3a6331'); r(120, -120, '#6e6a66'); r(120, 120, '#8a9a5a'); r(-120, 120, '#8a8a5a');
+    for (const v of VILLAGES) { const [vx, vy] = to(v.x, v.z); x.fillStyle = v.owner ? G.factionColors[v.owner] : '#fff'; x.beginPath(); x.arc(vx, vy, 5, 0, 7); x.fill(); x.strokeStyle = '#000'; x.stroke(); }
+  });
+});
+</script>
+</body></html>

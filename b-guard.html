@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Концепт B — Стражник дворца</title>
+<style>
+body{margin:0;overflow:hidden;background:#000}
+#hud{left:10px;top:10px;min-width:280px;max-width:340px}
+#order{left:50%;top:10px;transform:translateX(-50%);font-size:15px;text-align:center;max-width:520px}
+#mini{position:fixed;right:10px;top:10px;border:3px solid #222;border-radius:6px;background:#5d6e44;z-index:6}
+#shop{left:50%;top:50%;transform:translate(-50%,-50%);display:none;font-size:16px;min-width:360px}
+#help{left:10px;bottom:10px;font-size:12px}
+#start{left:50%;top:50%;transform:translate(-50%,-50%);font-size:16px;max-width:540px;text-align:center;cursor:pointer;user-select:none}
+#cross{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fff8;z-index:5;pointer-events:none}
+</style>
+<script src="https://unpkg.com/three@0.149.0/build/three.min.js"></script>
+<script src="common.js"></script>
+</head><body>
+<div id="hud" class="g-panel"></div>
+<div id="order" class="g-panel"></div>
+<canvas id="mini" width="200" height="200"></canvas>
+<div id="shop" class="g-panel"></div>
+<div id="cross"></div>
+<div id="help" class="g-panel">
+WASD, Shift, Пробел, ЛКМ — удар · E — говорить с командиром / лекарем / проверить горожанина / обыскать<br>
+Камера: мышь (или ПКМ+мышь / стрелки) · H — перевязать · K — сохранить, L — загрузить · Жёлтый столб — цель приказа
+</div>
+<div id="start" class="g-panel">
+<h2 style="margin-top:0">Концепт B — «Стражник дворца»</h2>
+Ты рядовой стражи императора. Слушайся командира (золотые доспехи во дворе): стой на посту, ходи в патрули,
+лови шпионов эльфов среди горожан, отбивай партизан и ходи с отрядом в набеги на эльфов и на форт злого.<br><br>
+Выполнил приказ — доложи командиру. Провалил или бездельничаешь — падает дисциплина. Дисциплина 0 — трибунал.
+Ударишь своего — измена, вся стража против тебя.<br><br>
+<b>Кликни, чтобы играть</b>
+</div>
+<script>
+G.init({ sky: 0xb8c8d8, fogNear: 60, fogFar: 320, ground: 0x6b7d4a });
+const S = G.scene;
+G.factionColors = { guard: '#58f', elf: '#4f4', evil: '#f33', people: '#ccc', spy: '#f0f', npc: '#ff0' };
+
+// ----- зоны мира -----
+G.patch(0, 60, 90, 70, 0x8a8060);                  // город людей (юг)
+G.patch(0, 10, 10, 120, 0x9a8a6a);                 // дорога к воротам
+G.patch(-170, -150, 200, 200, 0x3a6331);           // лес эльфов (северо-запад)
+G.patch(170, -150, 200, 200, 0x6a6a6a);            // горы злого (северо-восток)
+G.patch(0, 0, 60, 60, 0xa09a88, 0.015);            // двор дворца
+
+// дворец: стены, башни, донжон
+const WALL = 0x9a948a;
+function wall(x0, x1, z0, z1, h = 6) {
+  const m = G.box(x1 - x0, h, z1 - z0, WALL); m.position.set((x0 + x1) / 2, h / 2, (z0 + z1) / 2); S.add(m);
+  G.rects.push({ x0, x1, z0, z1 });
+}
+wall(-30, 30, -31, -29); wall(-31, -29, -30, 30); wall(29, 31, -30, 30); wall(-30, -5, 29, 31); wall(5, 30, 29, 31);
+for (const [x, z] of [[-30, -30], [30, -30], [-30, 30], [30, 30], [-6, 30], [6, 30]]) {
+  const t = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.5, 10, 8), G.mat(0x8a847a)); t.position.set(x, 5, z); S.add(t);
+  const r = new THREE.Mesh(new THREE.ConeGeometry(3, 3, 8), G.mat(0x7a2a2a)); r.position.set(x, 11.5, z); S.add(r);
+  G.circles.push({ x, z, r: 2.4 });
+}
+const keep = G.box(14, 12, 12, 0xbab4a8); keep.position.set(0, 6, -16); S.add(keep);
+const kr = new THREE.Mesh(new THREE.ConeGeometry(10, 6, 4), G.mat(0x7a2a2a)); kr.position.set(0, 15, -16); kr.rotation.y = Math.PI / 4; S.add(kr);
+G.rects.push({ x0: -7, x1: 7, z0: -22, z1: -10 });
+const flag = G.box(0.1, 4, 0.1, 0x333333); flag.position.set(0, 20, -16); S.add(flag);
+const fl = G.box(2, 1.2, 0.05, 0xd4a017); fl.position.set(1, 21.3, -16); S.add(fl);
+
+// город: дома людей
+for (let i = 0; i < 10; i++) {
+  const x = -35 + (i % 5) * 17, z = 45 + Math.floor(i / 5) * 25;
+  const b = G.box(7, 4, 6, 0xc8b89a); b.position.set(x + (i % 2 ? 4 : -4), 2, z); S.add(b);
+  const r = new THREE.Mesh(new THREE.ConeGeometry(5.5, 3, 4), G.mat(0x8a3a2a)); r.position.set(b.position.x, 5.5, z); r.rotation.y = Math.PI / 4; S.add(r);
+  G.rects.push({ x0: b.position.x - 3.5, x1: b.position.x + 3.5, z0: z - 3, z1: z + 3 });
+}
+// лес эльфов (с LOD)
+const trees = [];
+while (trees.length < 3500) { const x = -70 - G.srnd() * 200, z = -50 - G.srnd() * 200; if (G.dist({ x, z }, { x: -150, z: -150 }) < 14) continue; trees.push({ x, z, s: 0.8 + G.srnd() * 0.4 }); }
+G.makeForest(trees, { lodR: 30 });
+// горы и форт злого
+for (let i = 0; i < 25; i++) {
+  const x = 90 + G.srnd() * 170, z = -60 - G.srnd() * 190; if (G.dist({ x, z }, { x: 150, z: -150 }) < 30) continue;
+  const h = 15 + G.srnd() * 35; const m = new THREE.Mesh(new THREE.ConeGeometry(h * 0.7, h, 6), G.mat(0x77777a)); m.position.set(x, h / 2, z); S.add(m);
+  G.circles.push({ x, z, r: h * 0.55 });
+}
+const FORT = { x: 150, z: -150 };
+for (const [dx, dz, w, d] of [[0, -16, 34, 2], [-16, 0, 2, 34], [16, 0, 2, 34], [-11, 16, 12, 2], [11, 16, 12, 2]]) {
+  const m = G.box(w, 5, d, 0x3a3434); m.position.set(FORT.x + dx, 2.5, FORT.z + dz); S.add(m);
+  G.rects.push({ x0: FORT.x + dx - w / 2, x1: FORT.x + dx + w / 2, z0: FORT.z + dz - d / 2, z1: FORT.z + dz + d / 2 });
+}
+const ELFCAMP = { x: -150, z: -150 };
+for (let i = 0; i < 4; i++) { const a = i * 1.6; const t = new THREE.Mesh(new THREE.ConeGeometry(2.5, 3.5, 6), G.mat(0x6a8a3a)); t.position.set(ELFCAMP.x + Math.cos(a) * 7, 1.75, ELFCAMP.z + Math.sin(a) * 7); S.add(t); }
+
+// маркер цели
+const marker = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 60, 8, 1, true), new THREE.MeshBasicMaterial({ color: 0xffdd33, transparent: true, opacity: 0.35, depthWrite: false }));
+marker.position.y = 30; S.add(marker);
+
+// ----- персонажи -----
+const guardLook = { helmet: 0x999999, weapon: 'spear' };
+const commander = G.spawn('npc', 0, 4, { color: 0xb8902a, look: { helmet: 0xffd700, weapon: 'sword' }, frozen: true, hp: 1e9, untargetable: true });
+commander.yaw = 0;
+const medic = G.spawn('npc', -14, 12, { color: 0xeeeeee, look: { weapon: null }, frozen: true, hp: 1e9, untargetable: true });
+medic.yaw = Math.PI / 2;
+const P = G.makePlayer('guard', 0x3355aa, { helmet: 0x999999 }, 0, 10);
+P.gold = 20; G.cam.yaw = Math.PI; P.onDeath = (s, r) => G.showDead(r);
+// караульные во дворе
+for (const [x, z] of [[-4, 27], [4, 27], [-20, -5], [20, -5]]) G.spawn('guard', x, z, { color: 0x3355aa, look: guardLook, hp: 50, dmg: 11, goal: { x, z }, sight: 20 });
+// горожане
+const town = () => ({ x: G.rand(-40, 40), z: G.rand(38, 90) });
+function wanderTown(a) { if (!a.wp || G.dist(a.pos, a.wp) < 1.5) a.wp = town(); return a.wp; }
+function peasant() { const p = town(); const c = G.pick([0x8a6a4a, 0x6a7a5a, 0x9a8a7a, 0x7a5a6a]); return G.spawn('people', p.x, p.z, { color: c, look: { weapon: null, legs: 0x4a3a2a }, hp: 30, speed: 1.6, goal: wanderTown, pc: c }); }
+for (let i = 0; i < 10; i++) peasant();
+
+// ----- отношения -----
+let treason = false;
+G.isHostile = (a, b) => {
+  const f = a.faction, g = b.faction;
+  if (f === 'npc' || g === 'npc') return false;
+  if (f === g) return (treason && (a.isPlayer || b.isPlayer) && f === 'guard');
+  if (f === 'people' || g === 'people') { return f === 'evil' || g === 'evil'; }
+  if (f === 'spy' || g === 'spy') return f === 'guard' || g === 'guard';
+  return true;
+};
+G.playerCanHit = o => o.faction !== 'npc' && o !== P;
+G.onPlayerHit = o => {
+  if (o.faction === 'guard' && !treason) { treason = true; G.msg('ИЗМЕНА! Стража объявила тебя предателем!', '#f44'); discipline = 0; }
+};
+
+// ----- дисциплина, ранги, приказы -----
+let discipline = 100, merit = 0, idle = 0, idleWarn = 0;
+const RANKS = [[0, 'Рядовой', 2], [3, 'Ефрейтор', 3], [6, 'Сержант', 4], [10, 'Лейтенант', 5], [15, 'Капитан', 6]];
+const rank = () => RANKS.filter(r => merit >= r[0]).pop();
+let order = null, orderState = 'none'; // none | active | report
+let squad = [];
+const gate = { x: 0, z: 34 };
+
+function spawnSquad() {
+  squad = squad.filter(s => s.alive);
+  const need = rank()[2] - squad.length;
+  for (let i = 0; i < need; i++) {
+    const off = { x: (i % 3 - 1) * 2.5, z: -2.5 - Math.floor(i / 3) * 2 };
+    const s = G.spawn('guard', P.pos.x + off.x, P.pos.z + off.z - 2, { color: 0x2a4a99, look: guardLook, hp: 55, dmg: 12, sight: 16, speed: 6 });
+    s.goal = () => { const c = Math.cos(P.yaw), sn = Math.sin(P.yaw); return { x: P.pos.x + off.x * c + off.z * sn, z: P.pos.z - off.x * sn + off.z * c }; };
+    squad.push(s);
+  }
+  G.msg(`Отряд: ${squad.length} бойцов идут за тобой`, '#9cf');
+}
+function spawnGroup(fac, c, n, goal, spread = 8) {
+  const arr = [];
+  for (let i = 0; i < n; i++) {
+    const o = fac === 'elf'
+      ? { color: 0x2f7a35, look: { ears: true, weapon: 'spear' }, hp: 40, dmg: 10, speed: 3.8 }
+      : { color: 0x4a1010, look: { hood: 0x2a0808, skin: 0x8a9a7a, weapon: 'axe' }, hp: 55, dmg: 13 };
+    arr.push(G.spawn(fac, c.x + G.rand(-spread, spread), c.z + G.rand(-spread, spread), Object.assign(o, { goal, sight: 24 })));
+  }
+  return arr;
+}
+const ORDERS = {
+  post: { text: 'Встань на пост у ворот и простой 20 секунд.', time: 80,
+    start(o) { o.left = 20; o.target = gate; },
+    tick(o, dt) { if (G.dist(P.pos, gate) < 4) o.left -= dt; o.status = `Осталось стоять: ${Math.ceil(o.left)} с`; return o.left <= 0; } },
+  patrol: { text: 'Обойди дворец снаружи: все 4 угла стен.', time: 150,
+    start(o) { o.pts = [{ x: 36, z: 36 }, { x: 36, z: -36 }, { x: -36, z: -36 }, { x: -36, z: 36 }]; o.i = 0; o.target = o.pts[0]; },
+    tick(o) { if (G.dist(P.pos, o.pts[o.i]) < 5) { o.i++; if (o.i < 4) { o.target = o.pts[o.i]; G.msg(`Точка ${o.i}/4`); } } o.status = `Точек пройдено: ${o.i}/4`; return o.i >= 4; } },
+  spy: { text: 'Среди горожан на юге — шпион эльфов. Проверяй людей (E рядом), найди и убей шпиона. Не трогай невиновных!', time: 180,
+    start(o) { const ps = G.actors.filter(a => a.faction === 'people' && a.alive); o.spy = G.pick(ps); o.spy.isSpy = true; o.target = { x: 0, z: 62 }; },
+    tick(o) { o.status = o.spy.faction === 'spy' ? 'Шпион раскрыт — убей его!' : 'Шпион ещё прячется'; if (o.spy.faction === 'spy') o.target = o.spy.pos; return !o.spy.alive; } },
+  defend: { text: 'Эльфийские партизаны идут на ворота с запада! Отбить атаку.', time: 150,
+    start(o) { o.foes = spawnGroup('elf', { x: -130, z: 40 }, 4 + Math.floor(merit / 3), a => (G.dist(a.pos, gate) > 3 ? gate : { x: 0, z: 10 })); o.target = { x: -40, z: 40 }; },
+    tick(o) { const n = o.foes.filter(f => f.alive).length; o.status = `Осталось партизан: ${n}`; return n === 0; } },
+  raidElf: { text: 'Набег на лагерь эльфов в лесу (северо-запад). Бери отряд и вырежи лагерь.', time: 260,
+    start(o) { spawnSquad(); o.foes = spawnGroup('elf', ELFCAMP, 6, ELFCAMP, 6); o.target = ELFCAMP; },
+    tick(o) { const n = o.foes.filter(f => f.alive).length; o.status = `В лагере врагов: ${n}`; return n === 0; } },
+  raidEvil: { text: 'Набег на старый форт злого в горах (северо-восток). Бери отряд.', time: 280,
+    start(o) { spawnSquad(); o.foes = spawnGroup('evil', FORT, 7, FORT, 8); o.target = FORT; },
+    tick(o) { const n = o.foes.filter(f => f.alive).length; o.status = `В форте врагов: ${n}`; return n === 0; } },
+};
+const QUEUE = ['post', 'patrol', 'spy', 'defend', 'raidElf', 'spy', 'raidEvil', 'defend'];
+let qi = 0;
+const say = t => G.msg('Командир: «' + t + '»', '#ffd76a');
+function giveOrder() {
+  const id = QUEUE[qi % QUEUE.length]; qi++;
+  order = { id, def: ORDERS[id], time: ORDERS[id].time, status: '' };
+  order.def.start(order); orderState = 'active';
+  say(order.def.text);
+}
+function talkCommander() {
+  if (treason) return say('Взять предателя!');
+  if (orderState === 'none') giveOrder();
+  else if (orderState === 'active') say('Ты ещё не выполнил приказ! Марш!');
+  else if (orderState === 'report') {
+    const g = 25 + merit * 3; P.gold += g; merit++; discipline = Math.min(100, discipline + 10);
+    const before = RANKS.filter(r => merit - 1 >= r[0]).pop()[1];
+    say(`Хорошая работа. Держи ${g} золота.`);
+    if (rank()[1] !== before) G.msg(`ПОВЫШЕНИЕ! Теперь ты ${rank()[1]}. Отряд в набегах больше.`, '#8ff');
+    orderState = 'none'; order = null; idle = 0;
+  }
+}
+function updateOrders(dt) {
+  if (treason || !P.alive) return;
+  if (orderState === 'active') {
+    order.time -= dt;
+    if (order.def.tick(order, dt)) { orderState = 'report'; G.msg('Приказ выполнен! Вернись к командиру с докладом.', '#8f8'); }
+    else if (order.time <= 0) { discipline -= 25; say('Ты провалил приказ! Позор!'); G.msg('Дисциплина −25', '#f88'); orderState = 'none'; order = null; }
+  } else if (orderState === 'none') {
+    idle += dt;
+    if (idle > 30) { idleWarn -= dt; if (idleWarn <= 0) { idleWarn = 15; discipline -= 5; say('Боец! Ко мне, бездельник!'); } }
+  }
+  if (discipline <= 0) { discipline = 0; treason = true; G.msg('ТРИБУНАЛ! Тебя объявили дезертиром. Стража идёт за тобой.', '#f44'); }
+}
+
+// ----- взаимодействие -----
+let shopOpen = false; const shopItems = G.medShop(P);
+const renderShop = () => (G.$('shop').innerHTML = G.shopHTML('Лекарь дворца', shopItems, P));
+function interact() {
+  if (shopOpen) { shopOpen = G.uiOpen = false; G.$('shop').style.display = 'none'; return; }
+  if (!P.alive) return;
+  if (G.dist(P.pos, commander.pos) < 3.2) return talkCommander();
+  if (G.dist(P.pos, medic.pos) < 3.2) { if (treason) return G.msg('Лекарь: «Предателей не лечу!»', '#f88'); shopOpen = G.uiOpen = true; renderShop(); G.$('shop').style.display = 'block'; return; }
+  // проверить горожанина
+  let best = null, bd = 2.6;
+  for (const a of G.actors) if (a.alive && a.faction === 'people') { const d = G.dist(a.pos, P.pos); if (d < bd) { bd = d; best = a; } }
+  if (best) {
+    if (best.isSpy) { best.faction = 'spy'; best.h.torso.material = G.mat(0x2a4a2a); best.speed = 4; best.dmg = 12; best.hp = 45; best.sight = 30; best.goal = { x: -200, z: -100 }; G.msg('Это ШПИОН ЭЛЬФОВ! Он выхватил нож!', '#f6f'); }
+    else G.msg('«Я простой горожанин, господин стражник!»', '#ccc');
+    return;
+  }
+  for (const a of G.actors) if (!a.alive && !a.looted && !a.isPlayer && (a.faction === 'elf' || a.faction === 'evil' || a.faction === 'spy') && G.dist(a.pos, P.pos) < 2.4) {
+    a.looted = true; const g = Math.floor(G.rand(3, 12)); P.gold += g; G.msg(`Обыскал труп: +${g} золота`, '#ffd76a'); return;
+  }
+}
+G.onKill = (a, src) => {
+  if (src && src.isPlayer) P.kills++;
+  if (src && src.isPlayer && a.faction === 'people') { discipline -= 20; G.msg('Ты убил невиновного горожанина! Дисциплина −20', '#f88'); }
+  if (a.faction === 'people') setTimeout(peasant, 20000);
+};
+
+const SAVE = 'concept_b_save';
+G.onKey = code => {
+  if (code === 'KeyE') interact();
+  if (code === 'KeyH') G.useBandage(P);
+  if (code === 'KeyK' && P.alive) G.save(SAVE, { p: G.playerData(P), discipline, merit, qi });
+  if (code === 'KeyL') { const d = G.load(SAVE); if (d) { G.applyPlayerData(P, d.p); discipline = d.discipline; merit = d.merit; qi = d.qi; treason = false; orderState = 'none'; order = null; G.msg('Загружено', '#8f8'); } }
+  if (code === 'KeyR' && !P.alive) location.reload();
+  if (shopOpen && /^Digit[1-9]$/.test(code)) { G.buy(P, shopItems, +code.slice(5) - 1); renderShop(); }
+};
+G.onMouse = e => { if (!G.active) return; if (e.button === 0) G.playerAttack(P); };
+G.onLock = null;
+G.$('start').onclick = () => G.start();
+
+let hudT = 0;
+G.run(dt => {
+  G.controlPlayer(P, dt);
+  updateOrders(dt);
+  if (shopOpen && G.dist(P.pos, medic.pos) > 4) interact();
+}, dt => {
+  G.tpsCamera(P);
+  G.updatePlayerStatus(P, dt);
+  const tgt = orderState === 'active' ? order.target : (treason ? null : commander.pos);
+  marker.visible = !!tgt; if (tgt) marker.position.set(tgt.x, 30, tgt.z);
+  hudT -= dt; if (hudT > 0) return; hudT = 0.15;
+  const dc = discipline > 60 ? '#8f8' : discipline > 30 ? '#fc6' : '#f66';
+  G.$('hud').innerHTML = `<b>${rank()[1]} стражи</b> ${treason ? '<span style="color:#f44">— ПРЕДАТЕЛЬ</span>' : ''}<br>` +
+    `HP: ${Math.max(0, Math.ceil(P.hp))} &nbsp; Золото: ${P.gold} &nbsp; Бинты: ${P.bandages}<br>${G.bodyText(P)}<br>` +
+    `Дисциплина: <span style="color:${dc}">${Math.ceil(discipline)}</span> &nbsp; Заслуги: ${merit} &nbsp; Убито: ${P.kills}<br>Отряд: ${squad.filter(s => s.alive).length}`;
+  G.$('order').innerHTML = treason ? '<b style="color:#f44">Ты вне закона. Беги или умри.</b>'
+    : orderState === 'none' ? (idle > 30 ? '<b style="color:#f88">Командир зовёт тебя! (жёлтый столб)</b>' : 'Подойди к командиру во дворе (E), получи приказ')
+    : orderState === 'report' ? '<b style="color:#8f8">Приказ выполнен — доложи командиру</b>'
+    : `<b>Приказ:</b> ${order.def.text}<br>${order.status} · Время: ${Math.ceil(order.time)} с`;
+  G.drawMinimap(G.$('mini'), 260, { x: 0, z: -60 }, (x, to, s) => {
+    const r = (cx, cz, w, d, c) => { const [a, b] = to(cx - w / 2, cz - d / 2); x.fillStyle = c; x.fillRect(a, b, w * s, d * s); };
+    r(-170, -150, 200, 200, '#3a6331'); r(170, -150, 200, 200, '#6a6a6a'); r(0, 60, 90, 70, '#8a8060'); r(0, 0, 62, 62, '#a09a88');
+    x.fillStyle = '#fff'; x.font = '10px sans-serif';
+    let [a, b] = to(-200, -240); x.fillText('Эльфы', a, b); [a, b] = to(130, -240); x.fillText('Злой', a, b); [a, b] = to(-15, 100); x.fillText('Люди', a, b);
+    if (tgt) { const [mx, my] = to(tgt.x, tgt.z); x.strokeStyle = '#fd3'; x.lineWidth = 2; x.beginPath(); x.arc(mx, my, 6, 0, 7); x.stroke(); }
+  });
+});
+</script>
+</body></html>

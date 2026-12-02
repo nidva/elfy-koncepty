@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Концепт A — Лесной партизан</title>
+<style>
+body{margin:0;overflow:hidden;background:#000}
+#hud{left:10px;top:10px;min-width:260px}
+#mini{position:fixed;right:10px;top:10px;border:3px solid #222;border-radius:50%;background:#2a4a24;z-index:6}
+#shop{left:50%;top:50%;transform:translate(-50%,-50%);display:none;font-size:16px;min-width:360px}
+#help{left:10px;bottom:10px;font-size:12px}
+#start{left:50%;top:50%;transform:translate(-50%,-50%);font-size:16px;max-width:520px;text-align:center;cursor:pointer;user-select:none}
+#cross{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fff8;z-index:5;pointer-events:none}
+</style>
+<script src="https://unpkg.com/three@0.149.0/build/three.min.js"></script>
+<script src="common.js"></script>
+</head><body>
+<div id="hud" class="g-panel"></div>
+<canvas id="mini" width="180" height="180"></canvas>
+<div id="shop" class="g-panel"></div>
+<div id="cross"></div>
+<div id="help" class="g-panel">
+WASD — ходить, Shift — бег, Пробел — прыжок, ЛКМ — удар · камера: мышь (или ПКМ+мышь / стрелки)<br>
+E — торговец / грабить караван / обыскать труп · H — перевязать<br>
+K — сохранить, L — загрузить · [ ] — радиус 3D-деревьев · T — выкл/вкл 3D-деревья
+</div>
+<div id="start" class="g-panel">
+<h2 style="margin-top:0">Концепт A — «Лесной партизан»</h2>
+Ты эльф. Густой лес, деревянная деревня на сваях. С востока приходят солдаты дворца, с севера — прислужники злого.
+По дороге на юге ходят караваны — их можно грабить.<br><br>
+Враги рубят руки, ноги и выкалывают глаза. Без перевязки — смерть. Протезы и коляску продаёт торговец в деревне.<br><br>
+<b>Кликни, чтобы играть</b>
+</div>
+<script>
+G.init({ sky: 0x9fbfa5, fogNear: 25, fogFar: 190, ground: 0x3a6331 });
+const S = G.scene;
+const ROAD_Z = 75;
+G.patch(0, ROAD_Z, 1000, 8, 0x8a7350);
+G.disc(0, 0, 22, 0x4f7a3c);
+G.factionColors = { elf: '#4f4', guard: '#58f', evil: '#f33', caravan: '#fc6', trader: '#ff0' };
+
+// ----- густой лес -----
+const trees = [];
+while (trees.length < 9000) {
+  const x = (G.srnd() * 2 - 1) * 240, z = (G.srnd() * 2 - 1) * 240;
+  if (Math.hypot(x, z) < 23 || Math.abs(z - ROAD_Z) < 7) continue;
+  trees.push({ x, z, s: 0.8 + G.srnd() * 0.45 });
+}
+const forest = G.makeForest(trees, { lodR: 32 });
+
+// ----- деревня: деревянные домики на сваях -----
+function house(x, z) {
+  const g = new THREE.Group();
+  for (const [px, pz] of [[-1.7, -1.7], [1.7, -1.7], [-1.7, 1.7], [1.7, 1.7]]) { const p = G.box(0.3, 0.8, 0.3, 0x4a3018); p.position.set(px, 0.4, pz); g.add(p); }
+  const b = G.box(4, 2.6, 4, 0x7a5230); b.position.y = 2.1; g.add(b);
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(3.4, 2.2, 4), G.mat(0x4d6b2a)); roof.position.y = 4.5; roof.rotation.y = Math.PI / 4; g.add(roof);
+  const door = G.box(1, 1.6, 0.1, 0x3a2414); door.position.set(0, 1.6, 2.02); g.add(door);
+  const stair = G.box(1, 0.15, 1, 0x5a3b22); stair.position.set(0, 0.4, 2.5); g.add(stair);
+  g.position.set(x, 0, z); g.rotation.y = Math.atan2(-x, -z); S.add(g);
+  G.circles.push({ x, z, r: 2.9 });
+}
+for (let i = 0; i < 7; i++) { const a = (i / 7) * Math.PI * 2 + 0.25; house(Math.cos(a) * 16, Math.sin(a) * 16); }
+
+const trader = G.spawn('trader', 0, -3, { color: 0xc9a227, look: { ears: true, weapon: null }, frozen: true, hp: 1e9, untargetable: true });
+const stall = G.box(3, 1, 1, 0x7a5230); stall.position.set(0, 0.5, -1.6); S.add(stall);
+
+// ----- эльфы-защитники -----
+const posts = [{ x: 8, z: 8 }, { x: -8, z: 8 }, { x: 8, z: -8 }, { x: -8, z: -8 }, { x: 0, z: 10 }];
+const elfLook = { ears: true, weapon: 'spear' };
+function spawnElf(p) { return G.spawn('elf', p.x, p.z, { color: 0x2f7a35, look: elfLook, hp: 45, dmg: 9, goal: p, sight: 22 }); }
+posts.forEach(spawnElf);
+
+// ----- игрок -----
+const P = G.makePlayer('elf', 0x2a8f3a, { ears: true }, 0, 6);
+P.gold = 30; P.yaw = Math.PI; G.cam.yaw = Math.PI;
+P.onDeath = (src, reason) => G.showDead(reason);
+
+// ----- отношения фракций -----
+let caravanAggro = false;
+G.isHostile = (a, b) => {
+  const f = a.faction, g = b.faction;
+  if (f === 'trader' || g === 'trader' || f === g) return false;
+  if (f === 'caravan' || g === 'caravan') {
+    if (f === 'evil' || g === 'evil') return true;
+    return (a.isPlayer || b.isPlayer) && caravanAggro;
+  }
+  return true; // эльфы, стража и злодеи — все друг другу враги
+};
+G.playerCanHit = o => o.faction !== 'elf' && o.faction !== 'trader';
+G.onPlayerHit = o => { if (o.faction === 'caravan' && !caravanAggro) { caravanAggro = true; G.msg('Охрана каравана атакует!', '#fc6'); } };
+G.onKill = (a, src) => {
+  if (src && src.isPlayer) P.kills++;
+  if (a.faction === 'caravan' && caravan && caravan.guards.every(g => !g.alive)) G.msg('Охрана перебита — обыщи повозку (E)', '#fc6');
+};
+
+// ----- набеги -----
+let wave = 0, raidT = 30;
+function wander(a) {
+  if (!a.wp || G.dist(a.pos, a.wp) < 2) a.wp = { x: G.rand(-14, 14), z: G.rand(-14, 14) };
+  return a.wp;
+}
+function raid() {
+  wave++;
+  const fac = wave % 2 ? 'guard' : 'evil';
+  const cx = fac === 'guard' ? 130 : G.rand(-20, 20), cz = fac === 'guard' ? G.rand(-20, 20) : -130;
+  const n = Math.min(2 + wave, 8);
+  for (let i = 0; i < n; i++) {
+    const o = fac === 'guard'
+      ? { color: 0x3355aa, look: { helmet: 0x999999 }, hp: 45, dmg: 11 }
+      : { color: 0x4a1010, look: { hood: 0x2a0808, skin: 0x8a9a7a, weapon: 'axe' }, hp: 55, dmg: 13, speed: 3.6 };
+    G.spawn(fac, cx + G.rand(-6, 6), cz + G.rand(-6, 6), Object.assign(o, { goal: wander, sight: 26 }));
+  }
+  G.msg(fac === 'guard' ? `Набег! ${n} солдат дворца идут с ВОСТОКА` : `Набег! ${n} прислужников злого спускаются с гор (СЕВЕР)`, '#ff8');
+}
+
+// ----- караван -----
+let caravan = null, carT = 8;
+function spawnCaravan() {
+  const g = new THREE.Group();
+  const cart = G.box(3.2, 1.2, 1.8, 0x7a5230); cart.position.y = 1.1; g.add(cart);
+  const cover = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 3.2, 10, 1, false, 0, Math.PI), G.mat(0xe8e0c8));
+  cover.rotation.z = Math.PI / 2; cover.rotation.y = Math.PI / 2; cover.rotation.x = 0; cover.position.y = 1.7; g.add(cover);
+  for (const [x, z] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.15, 10), G.mat(0x3a2414)); w.rotation.x = Math.PI / 2; w.position.set(x, 0.5, z); g.add(w); }
+  const horse = G.box(2, 1.2, 0.7, 0x6a4a2a); horse.position.set(2.8, 1.3, 0); g.add(horse);
+  const hh = G.box(0.8, 0.6, 0.5, 0x6a4a2a); hh.position.set(3.9, 1.9, 0); g.add(hh);
+  g.position.set(-200, 0, ROAD_Z); S.add(g);
+  caravanAggro = false;
+  caravan = { g, looted: false, guards: [] };
+  for (const [ox, oz] of [[0, 2.6], [0, -2.6], [-3, 0]]) {
+    const gd = G.spawn('caravan', -200 + ox, ROAD_Z + oz, { color: 0x9a7a44, look: { helmet: 0x6a5a3a }, hp: 40, dmg: 10, sight: 14 });
+    gd.goal = () => ({ x: caravan.g.position.x + ox, z: ROAD_Z + oz });
+    caravan.guards.push(gd);
+  }
+  G.msg('По южной дороге идёт караван торговцев...', '#fc6');
+}
+function updateCaravan(dt) {
+  if (!caravan) { carT -= dt; if (carT <= 0) spawnCaravan(); return; }
+  if (!caravanAggro && caravan.guards.some(g => g.alive)) caravan.g.position.x += 3 * dt;
+  if (caravan.g.position.x > 200 || (caravan.looted && G.dist(P.pos, caravan.g.position) > 80)) {
+    S.remove(caravan.g); for (const g of caravan.guards) if (g.alive) G.removeActor(g);
+    caravan = null; carT = 60;
+  }
+}
+
+// ----- взаимодействие -----
+let shopOpen = false;
+const shopItems = G.medShop(P);
+function renderShop() { G.$('shop').innerHTML = G.shopHTML('Торговец эльфов', shopItems, P); }
+function interact() {
+  if (shopOpen) { shopOpen = G.uiOpen = false; G.$('shop').style.display = 'none'; return; }
+  if (!P.alive) return;
+  if (G.dist(P.pos, trader.pos) < 3.2) { shopOpen = G.uiOpen = true; renderShop(); G.$('shop').style.display = 'block'; return; }
+  if (caravan && G.dist(P.pos, caravan.g.position) < 4.5) {
+    if (caravan.looted) return G.msg('Повозка уже пуста', '#ccc');
+    if (caravan.guards.some(g => g.alive)) { G.onPlayerHit(caravan.guards[0]); return G.msg('Сначала разберись с охраной!', '#fc6'); }
+    const g = Math.floor(G.rand(60, 110)); P.gold += g; caravan.looted = true; return G.msg(`Караван ограблен! +${g} золота`, '#ffd76a');
+  }
+  let best = null, bd = 2.4;
+  for (const a of G.actors) if (!a.alive && !a.looted && !a.isPlayer && a.faction !== 'elf') { const d = G.dist(a.pos, P.pos); if (d < bd) { bd = d; best = a; } }
+  if (best) { best.looted = true; const g = Math.floor(G.rand(3, 14)); P.gold += g; G.msg(`Обыскал труп: +${g} золота`, '#ffd76a'); if (Math.random() < 0.25) { P.bandages++; G.msg('Нашёл бинт', '#8f8'); } }
+}
+
+const SAVE = 'concept_a_save';
+G.onKey = code => {
+  if (code === 'KeyE') interact();
+  if (code === 'KeyH') G.useBandage(P);
+  if (code === 'KeyK') { if (P.alive) G.save(SAVE, { p: G.playerData(P), wave }); }
+  if (code === 'KeyL') { const d = G.load(SAVE); if (d) { G.applyPlayerData(P, d.p); wave = d.wave; G.msg('Загружено', '#8f8'); } }
+  if (code === 'KeyR' && !P.alive) location.reload();
+  if (code === 'BracketLeft') { forest.lodR = Math.max(8, forest.lodR - 6); G.msg('Радиус 3D-деревьев: ' + forest.lodR); }
+  if (code === 'BracketRight') { forest.lodR = Math.min(70, forest.lodR + 6); G.msg('Радиус 3D-деревьев: ' + forest.lodR); }
+  if (code === 'KeyT') { forest.enabled3D = !forest.enabled3D; G.msg(forest.enabled3D ? '3D-деревья вблизи: ВКЛ' : '3D-деревья: ВЫКЛ (только картинки)'); }
+  if (shopOpen && /^Digit[1-9]$/.test(code)) { G.buy(P, shopItems, +code.slice(5) - 1); renderShop(); }
+};
+G.onMouse = e => {
+  if (!G.active) return;
+  if (e.button === 0) G.playerAttack(P);
+};
+G.onLock = null;
+G.$('start').onclick = () => G.start();
+
+// ----- цикл -----
+let elfT = 35, hudT = 0;
+G.run(dt => {
+  G.controlPlayer(P, dt);
+  raidT -= dt; if (raidT <= 0) { raid(); raidT = 45; }
+  elfT -= dt; if (elfT <= 0) { elfT = 35; const alive = G.actors.filter(a => a.faction === 'elf' && a.alive && !a.isPlayer).length; if (alive < posts.length) { spawnElf(G.pick(posts)); G.msg('Из леса пришёл новый эльф-защитник', '#8f8'); } }
+  updateCaravan(dt);
+  if (shopOpen && G.dist(P.pos, trader.pos) > 4) interact();
+}, dt => {
+  G.tpsCamera(P);
+  G.updatePlayerStatus(P, dt);
+  hudT -= dt;
+  if (hudT <= 0) {
+    hudT = 0.15;
+    G.$('hud').innerHTML =
+      `<b>Эльф-партизан</b><br>HP: ${Math.max(0, Math.ceil(P.hp))} / 100 &nbsp; Золото: ${P.gold} &nbsp; Бинты: ${P.bandages}<br>` +
+      `${G.bodyText(P)}<br>Убито: ${P.kills} &nbsp; Набег через: ${Math.ceil(raidT)} с (волна ${wave + 1})<br>` +
+      `<span style="opacity:.7">Деревья: 3D ${forest.near.length} / картинок ${trees.length - forest.near.length} (R=${forest.lodR})</span>`;
+    G.drawMinimap(G.$('mini'), 120, P.pos, (x, to, s) => {
+      x.fillStyle = '#8a7350'; const [, ry] = to(0, ROAD_Z); x.fillRect(0, ry - 4 * s, 180, 8 * s);
+      x.fillStyle = '#7a5'; const [vx, vy] = to(0, 0); x.beginPath(); x.arc(vx, vy, 22 * s, 0, 7); x.fill();
+      if (caravan) { const [cx, cy] = to(caravan.g.position.x, ROAD_Z); x.fillStyle = '#fc6'; x.fillRect(cx - 4, cy - 3, 8, 6); }
+      x.fillStyle = '#fff'; x.font = '10px sans-serif'; x.fillText('С', 86, 12);
+    });
+  }
+});
+</script>
+</body></html>
